@@ -198,15 +198,21 @@ pub(crate) fn set_room(room: Option<u64>) {
 
 /// The figures of this frame and the streamed textures' heaps' bytes at the
 /// look that gave them; the system is asked at the first call of a frame
-/// (and after [`HELD`] where none begins). `None`: the system reports none.
+/// (and after [`HELD`] where none begins). `None`: the system reports none,
+/// or no host is made yet (the frame line's telemetry asks too, and must
+/// not make one).
 fn look() -> (Option<Figures>, u64) {
+    // Before the look is kept: a later caller with a host gets its own.
+    let Some(host) = crate::host::host_if_initialized() else {
+        return (None, 0);
+    };
     let frame = crate::frame::current();
     let mut l = LOOK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if l.at.is_some_and(|at| l.frame == frame && at.elapsed() < HELD) {
         return (l.figures, l.heaps);
     }
     let asked = ASKED.load(Relaxed);
-    l.figures = crate::host::host().and_then(|h| h.video_memory()).map(|[system, used, ..]| Figures {
+    l.figures = host.video_memory().map(|[system, used, ..]| Figures {
         budget: if asked == 0 { system } else { system.min(asked) },
         system,
         used,
