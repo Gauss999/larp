@@ -449,7 +449,7 @@ pub(crate) fn line(a: &crate::hostmem::Account, kept: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
 
     use super::*;
 
@@ -488,13 +488,18 @@ mod tests {
     #[test]
     fn a_reader_never_pairs_one_looks_count_with_anothers_room() {
         static WORD: AtomicU64 = AtomicU64::new(NO_FIGURES as u64);
+        static READING: AtomicUsize = AtomicUsize::new(0);
         static DONE: AtomicBool = AtomicBool::new(false);
         let readers: Vec<_> = (0..3)
             .map(|_| {
                 std::thread::spawn(|| {
                     let (mut reads, mut last) = (0u64, 0u64);
-                    while !DONE.load(Relaxed) {
+                    loop {
                         let (count, room) = read_room(&WORD);
+                        reads += 1;
+                        if reads == 1 {
+                            READING.fetch_add(1, Relaxed);
+                        }
                         if count == 0 {
                             assert_eq!(room, None, "before the first look");
                         } else {
@@ -502,12 +507,18 @@ mod tests {
                         }
                         assert!(count >= last, "a look read before one already read");
                         last = count;
-                        reads += 1;
+                        if DONE.load(Relaxed) {
+                            break reads;
+                        }
                     }
-                    reads
                 })
             })
             .collect();
+        // The looks start once every reader has read: on a loaded machine the
+        // writer could otherwise publish them all before any reader ran.
+        while READING.load(Relaxed) < readers.len() {
+            std::thread::yield_now();
+        }
         for count in 1..=200_000 {
             publish_room(&WORD, Some(room_of(count)));
         }
